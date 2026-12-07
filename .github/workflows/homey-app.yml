@@ -3,7 +3,8 @@ name: Homey app
 # Reusable workflow that checks a Homey app. Each app calls it from its own
 # .github/workflows/validate.yml. Steps that depend on the app are detected:
 # - JavaScript syntax check: apps without tsconfig.json
-# - Build: when package.json has a "build" script
+# - Build: when package.json has a "build" script that doesn't call the Homey CLI
+#   (the CLI isn't installed here; the validate action builds the app itself)
 # - Test: when package.json has a real "test" script (not the npm init placeholder)
 # Lint is opt-in through the lint-command input, because not every app lints clean.
 
@@ -55,7 +56,7 @@ jobs:
             const test = scripts.test || "";
             const out = [
               "typescript=" + fs.existsSync("tsconfig.json"),
-              "build=" + Boolean(scripts.build),
+              "build=" + Boolean(scripts.build && !/^\s*homey\s/.test(scripts.build)),
               "test=" + Boolean(test && !test.includes("no test specified")),
             ];
             fs.appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n");
