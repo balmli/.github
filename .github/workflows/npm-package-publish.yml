@@ -1,0 +1,50 @@
+name: npm package publish
+
+# Reusable workflow that publishes an npm package to https://www.npmjs.com with
+# npm trusted publishing (OIDC), so no npm token is stored anywhere.
+#
+# npm checks the filename of the CALLING workflow, not this one. In each package,
+# call this from .github/workflows/publish.yml and keep the trusted publisher on
+# npmjs.com set to: GitHub Actions, repository = the package repo,
+# workflow filename = publish.yml.
+#
+# The calling job must grant `id-token: write`.
+
+on:
+  workflow_call:
+    inputs:
+      node-version-file:
+        description: File with the Node.js version.
+        type: string
+        default: .nvmrc
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or later.
+      - name: Update npm
+        run: npm install -g npm@latest
+
+      - name: Install dependencies
+        run: npm ci
+
+      # prepublishOnly builds (and tests, where the package has tests) before publishing.
+      - name: Publish
+        run: npm publish

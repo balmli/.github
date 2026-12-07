@@ -1,0 +1,68 @@
+name: npm package CI
+
+# Reusable workflow that installs, audits, builds and tests an npm package.
+# Each package calls it from its own .github/workflows/ci.yml.
+# Build and test run when package.json has those scripts.
+
+on:
+  workflow_call:
+    inputs:
+      node-version-file:
+        description: File with the Node.js version.
+        type: string
+        default: .nvmrc
+      audit-level:
+        description: Lowest severity of production dependency advisories that fails the run (low, moderate, high, critical). Empty skips the audit.
+        type: string
+        default: high
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: npm
+
+      - name: Detect package scripts
+        id: detect
+        run: |
+          node -e '
+            const fs = require("fs");
+            const scripts = require("./package.json").scripts || {};
+            const test = scripts.test || "";
+            const out = [
+              "build=" + Boolean(scripts.build),
+              "test=" + Boolean(test && !test.includes("no test specified")),
+            ];
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n");
+            console.log(out.join("\n"));
+          '
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Audit production dependencies
+        if: inputs.audit-level != ''
+        env:
+          AUDIT_LEVEL: ${{ inputs.audit-level }}
+        run: npm audit --omit=dev --audit-level="$AUDIT_LEVEL"
+
+      - name: Build
+        if: steps.detect.outputs.build == 'true'
+        run: npm run build
+
+      - name: Test
+        if: steps.detect.outputs.test == 'true'
+        run: npm test
