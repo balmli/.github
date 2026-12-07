@@ -1,0 +1,95 @@
+name: Homey app
+
+# Reusable workflow that checks a Homey app. Each app calls it from its own
+# .github/workflows/validate.yml. Steps that depend on the app are detected:
+# - JavaScript syntax check: apps without tsconfig.json
+# - Build: when package.json has a "build" script
+# - Test: when package.json has a real "test" script (not the npm init placeholder)
+# Lint is opt-in through the lint-command input, because not every app lints clean.
+
+on:
+  workflow_call:
+    inputs:
+      node-version-file:
+        description: File with the Node.js version.
+        type: string
+        default: .nvmrc
+      lint-command:
+        description: Command for formatting, lint and type checks. Empty skips it.
+        type: string
+        default: ''
+      audit-level:
+        description: Lowest severity of production dependency advisories that fails the run (low, moderate, high, critical). Empty skips the audit.
+        type: string
+        default: high
+      validate-level:
+        description: Homey validation level (debug, publish or verified).
+        type: string
+        default: publish
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Check and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          cache: npm
+
+      - name: Detect app setup
+        id: detect
+        run: |
+          node -e '
+            const fs = require("fs");
+            const scripts = require("./package.json").scripts || {};
+            const test = scripts.test || "";
+            const out = [
+              "typescript=" + fs.existsSync("tsconfig.json"),
+              "build=" + Boolean(scripts.build),
+              "test=" + Boolean(test && !test.includes("no test specified")),
+            ];
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, out.join("\n") + "\n");
+            console.log(out.join("\n"));
+          '
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Audit production dependencies
+        if: inputs.audit-level != ''
+        env:
+          AUDIT_LEVEL: ${{ inputs.audit-level }}
+        run: npm audit --omit=dev --audit-level="$AUDIT_LEVEL"
+
+      - name: Check JavaScript syntax
+        if: steps.detect.outputs.typescript != 'true'
+        run: find . -name '*.js' -not -path './node_modules/*' -not -path './.homeybuild/*' -print0 | xargs -0 -n1 node --check
+
+      - name: Build
+        if: steps.detect.outputs.build == 'true'
+        run: npm run build
+
+      - name: Check formatting, lint, and types
+        if: inputs.lint-command != ''
+        env:
+          LINT_COMMAND: ${{ inputs.lint-command }}
+        run: bash -c "$LINT_COMMAND"
+
+      - name: Test
+        if: steps.detect.outputs.test == 'true'
+        run: npm test --ignore-scripts
+
+      - name: Validate for publishing
+        uses: athombv/github-action-homey-app-validate@master
+        with:
+          level: ${{ inputs.validate-level }}
